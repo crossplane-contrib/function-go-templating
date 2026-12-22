@@ -49,6 +49,13 @@ type Function struct {
 	ttl            time.Duration
 	defaultSource  string
 	defaultOptions string
+
+	// disableExtraResources makes the function reject ExtraResources and keep
+	// the extra and required resources of the request away from templates.
+	disableExtraResources bool
+	// disableCredentials keeps the credentials of the request away from
+	// templates.
+	disableCredentials bool
 }
 
 type YamlErrorContext struct {
@@ -128,6 +135,15 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 	if err != nil {
 		response.Fatal(rsp, errors.Wrap(err, "cannot convert request to map"))
 		return rsp, nil
+	}
+
+	// Templates only see what the function is allowed to expose.
+	if f.disableExtraResources {
+		delete(reqMap, "extraResources")
+		delete(reqMap, "requiredResources")
+	}
+	if f.disableCredentials {
+		delete(reqMap, "credentials")
 	}
 
 	f.log.Debug("constructed request map", "request", reqMap)
@@ -358,6 +374,11 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 					response.SetContextKey(rsp, key, vv)
 				}
 			case "ExtraResources":
+				if f.disableExtraResources {
+					response.Fatal(rsp, errors.New("ExtraResources are disabled by the function configuration"))
+					return rsp, nil
+				}
+
 				// Set extra resources requirements.
 				ers := make(ExtraResourcesRequirements)
 				if err = cd.Resource.GetValueInto("requirements", &ers); err != nil {
@@ -416,7 +437,7 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 		rsp.Requirements = requirements
 	}
 
-	if len(req.GetExtraResources()) > 0 { //nolint:staticcheck // need to support Crossplane v1
+	if !f.disableExtraResources && len(req.GetExtraResources()) > 0 { //nolint:staticcheck // need to support Crossplane v1
 		err = mergeExtraResourcesToContext(req, rsp)
 		if err != nil {
 			response.Fatal(rsp, errors.Wrap(err, "cannot get merge extra resources to content"))
@@ -424,7 +445,7 @@ func (f *Function) RunFunction(_ context.Context, req *fnv1.RunFunctionRequest) 
 		}
 	}
 
-	if len(req.GetRequiredResources()) > 0 {
+	if !f.disableExtraResources && len(req.GetRequiredResources()) > 0 {
 		err = mergeRequiredResourcesToContext(req, rsp)
 		if err != nil {
 			response.Fatal(rsp, errors.Wrap(err, "cannot get merge required resources to content"))
