@@ -73,6 +73,9 @@ metadata:
 	extraResourceNamespaced            = `{"apiVersion":"meta.gotemplating.fn.crossplane.io/v1alpha1","kind":"ExtraResources","requirements":{"cool-extra-resource":{"apiVersion":"v1","kind":"ConfigMap","matchName":"cool-extra-resource","namespace":"default"}}}`
 	extraResourceNamespacedMatchLabels = `{"apiVersion":"meta.gotemplating.fn.crossplane.io/v1alpha1","kind":"ExtraResources","requirements":{"cool-extra-resource":{"apiVersion":"v1","kind":"ConfigMap","matchLabels":{"app":"test"},"namespace":"default"}}}`
 
+	// cdCountsTmpl renders the number of extra resources and of credential keys that templates can see.
+	cdCountsTmpl = `{"apiVersion":"example.org/v1","kind":"CD","metadata":{"annotations":{"gotemplating.fn.crossplane.io/composition-resource-name":"cool-cd"},"name":"cool-cd","labels":{"extra":"{{ len (getExtraResources . "cool-extra-resource") }}","credentials":"{{ len (getCredentialData . "creds") }}"}}}`
+
 	key       = "userkey/go-template"
 	path      = "testdata/templates"
 	wrongPath = "testdata/wrong"
@@ -83,10 +86,12 @@ metadata:
 
 func TestRunFunction(t *testing.T) {
 	type args struct {
-		ctx            context.Context
-		req            *fnv1.RunFunctionRequest
-		defaultSource  string
-		defaultOptions string
+		ctx                   context.Context
+		req                   *fnv1.RunFunctionRequest
+		defaultSource         string
+		defaultOptions        string
+		disableExtraResources bool
+		disableCredentials    bool
 	}
 	type want struct {
 		rsp *fnv1.RunFunctionResponse
@@ -2145,6 +2150,75 @@ func TestRunFunction(t *testing.T) {
 				},
 			},
 		},
+		"ExtraResourcesAndCredentialsExposedByDefault": {
+			reason: "The Function should expose the extra resources and credentials of the request to templates, and keep the extra resources in the context, unless told otherwise.",
+			args: args{
+				req: cdCountsRequest(),
+			},
+			want: want{
+				rsp: cdCountsResponse("1", "1", true),
+			},
+		},
+		"DisableExtraResourcesHidesRequestResources": {
+			reason: "The Function should hide the extra and required resources of the request from templates and from the context when extra resources are disabled.",
+			args: args{
+				req:                   cdCountsRequest(),
+				disableExtraResources: true,
+			},
+			want: want{
+				rsp: cdCountsResponse("0", "1", false),
+			},
+		},
+		"DisableCredentialsHidesRequestCredentials": {
+			reason: "The Function should hide the credentials of the request from templates when credentials are disabled.",
+			args: args{
+				req:                cdCountsRequest(),
+				disableCredentials: true,
+			},
+			want: want{
+				rsp: cdCountsResponse("1", "0", true),
+			},
+		},
+		"DisableExtraResourcesRejectsExtraResources": {
+			reason: "The Function should return a fatal result if a template asks for extra resources while they are disabled.",
+			args: args{
+				req: &fnv1.RunFunctionRequest{
+					Input: resource.MustStructObject(
+						&v1beta1.GoTemplate{
+							Source: v1beta1.InlineSource,
+							Inline: &v1beta1.TemplateSourceInline{Template: extraResource},
+						}),
+					Observed: &fnv1.State{
+						Composite: &fnv1.Resource{
+							Resource: resource.MustStructJSON(xr),
+						},
+					},
+					Desired: &fnv1.State{
+						Composite: &fnv1.Resource{
+							Resource: resource.MustStructJSON(xr),
+						},
+					},
+				},
+				disableExtraResources: true,
+			},
+			want: want{
+				rsp: &fnv1.RunFunctionResponse{
+					Meta: &fnv1.ResponseMeta{Ttl: durationpb.New(response.DefaultTTL)},
+					Results: []*fnv1.Result{
+						{
+							Severity: fnv1.Severity_SEVERITY_FATAL,
+							Message:  "ExtraResources are disabled by the function configuration",
+							Target:   fnv1.Target_TARGET_COMPOSITE.Enum(),
+						},
+					},
+					Desired: &fnv1.State{
+						Composite: &fnv1.Resource{
+							Resource: resource.MustStructJSON(xr),
+						},
+					},
+				},
+			},
+		},
 		"CustomInputTtl": {
 			reason: "The Function should use a custom TTL when instructed.",
 			args: args{
@@ -2228,11 +2302,13 @@ func TestRunFunction(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := &Function{
-				log:            logging.NewNopLogger(),
-				fsys:           testdataFS,
-				ttl:            response.DefaultTTL,
-				defaultSource:  tc.args.defaultSource,
-				defaultOptions: tc.args.defaultOptions,
+				log:                   logging.NewNopLogger(),
+				fsys:                  testdataFS,
+				ttl:                   response.DefaultTTL,
+				defaultSource:         tc.args.defaultSource,
+				defaultOptions:        tc.args.defaultOptions,
+				disableExtraResources: tc.args.disableExtraResources,
+				disableCredentials:    tc.args.disableCredentials,
 			}
 			rsp, err := f.RunFunction(tc.args.ctx, tc.args.req)
 
@@ -2245,4 +2321,80 @@ func TestRunFunction(t *testing.T) {
 			}
 		})
 	}
+}
+
+// cdCountsRequest returns a request carrying one required resource and one credential, rendered by cdCountsTmpl.
+func cdCountsRequest() *fnv1.RunFunctionRequest {
+	return &fnv1.RunFunctionRequest{
+		Input: resource.MustStructObject(
+			&v1beta1.GoTemplate{
+				Source: v1beta1.InlineSource,
+				Inline: &v1beta1.TemplateSourceInline{Template: cdCountsTmpl},
+			}),
+		Observed: &fnv1.State{
+			Composite: &fnv1.Resource{
+				Resource: resource.MustStructJSON(xr),
+			},
+		},
+		Desired: &fnv1.State{
+			Composite: &fnv1.Resource{
+				Resource: resource.MustStructJSON(xr),
+			},
+		},
+		RequiredResources: map[string]*fnv1.Resources{
+			"cool-extra-resource": {
+				Items: []*fnv1.Resource{
+					{
+						Resource: resource.MustStructJSON(`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"cool-extra-resource"},"data":{"a":"b"}}`),
+					},
+				},
+			},
+		},
+		Credentials: map[string]*fnv1.Credentials{
+			"creds": {
+				Source: &fnv1.Credentials_CredentialData{
+					CredentialData: &fnv1.CredentialData{Data: map[string][]byte{"key": []byte("value")}},
+				},
+			},
+		},
+	}
+}
+
+// cdCountsResponse returns the response to cdCountsRequest, with the counts rendered by the template and the extra
+// resources in the context when they are kept.
+func cdCountsResponse(extra, credentials string, withContext bool) *fnv1.RunFunctionResponse {
+	rsp := &fnv1.RunFunctionResponse{
+		Meta: &fnv1.ResponseMeta{Ttl: durationpb.New(response.DefaultTTL)},
+		Desired: &fnv1.State{
+			Composite: &fnv1.Resource{
+				Resource: resource.MustStructJSON(xr),
+			},
+			Resources: map[string]*fnv1.Resource{
+				"cool-cd": {
+					Resource: resource.MustStructJSON(fmt.Sprintf(`{"apiVersion":"example.org/v1","kind":"CD","metadata":{"annotations":{},"name":"cool-cd","labels":{"extra":%q,"credentials":%q}}}`, extra, credentials)),
+				},
+			},
+		},
+	}
+
+	if withContext {
+		rsp.Context = resource.MustStructJSON(`{
+			"apiextensions.crossplane.io/extra-resources": {
+				"cool-extra-resource": {
+					"items": [
+						{
+							"resource": {
+								"apiVersion": "v1",
+								"kind": "ConfigMap",
+								"metadata": {"name": "cool-extra-resource"},
+								"data": {"a": "b"}
+							}
+						}
+					]
+				}
+			}
+		}`)
+	}
+
+	return rsp
 }

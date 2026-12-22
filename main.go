@@ -22,6 +22,9 @@ type CLI struct {
 	MaxRecvMessageSize int    `default:"4"                                                                                          env:"MAX_RECV_MESSAGE_SIZE"                                                                                        help:"Maximum size of received messages in MB."`
 	DefaultSource      string `default:""                                                                                           env:"FUNCTION_GO_TEMPLATING_DEFAULT_SOURCE"                                                                        help:"Default template source to use when input is not provided to the function."`
 	DefaultOptions     string `default:""                                                                                           env:"FUNCTION_GO_TEMPLATING_DEFAULT_OPTIONS"                                                                       help:"Comma-separated default template options to use when input is not provided to the function."`
+
+	DisableExtraResources bool `env:"FUNCTION_GO_TEMPLATING_DISABLE_EXTRA_RESOURCES" help:"Reject ExtraResources in templates and do not expose the extra or required resources of the request to templates."`
+	DisableCredentials    bool `env:"FUNCTION_GO_TEMPLATING_DISABLE_CREDENTIALS"     help:"Do not expose the credentials of the request to templates."`
 }
 
 // Run this Function.
@@ -38,11 +41,13 @@ func (c *CLI) Run() error {
 
 	return function.Serve(
 		&Function{
-			log:            log,
-			fsys:           &osFS{},
-			defaultSource:  c.DefaultSource,
-			defaultOptions: c.DefaultOptions,
-			ttl:            ttl,
+			log:                   log,
+			fsys:                  &osFS{},
+			defaultSource:         c.DefaultSource,
+			defaultOptions:        c.DefaultOptions,
+			ttl:                   ttl,
+			disableExtraResources: c.DisableExtraResources,
+			disableCredentials:    c.DisableCredentials,
 		},
 		function.Listen(c.Network, c.Address),
 		function.MTLSCertificates(c.TLSCertsDir),
