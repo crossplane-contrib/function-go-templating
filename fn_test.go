@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -2244,5 +2245,44 @@ func TestRunFunction(t *testing.T) {
 				t.Errorf("%s\nf.RunFunction(...): -want err, +got err:\n%s", tc.reason, diff)
 			}
 		})
+	}
+}
+
+// The YAML reader has a 4096 byte buffer. It used to drop a last line without a trailing newline,
+// and return no error, when the length of that line was a multiple of the buffer size.
+func TestRunFunctionKeepsLastLine(t *testing.T) {
+	const (
+		header = `apiVersion: example.org/v1
+kind: CD
+metadata:
+  name: cool-cd
+  annotations:
+    gotemplating.fn.crossplane.io/composition-resource-name: cool-cd
+`
+		prefix = "data: "
+	)
+
+	for _, length := range []int{4095, 4096, 4097, 8192, 12288} {
+		for name, ending := range map[string]string{"NoNewline": "", "Newline": "\n"} {
+			t.Run(fmt.Sprintf("%d%s", length, name), func(t *testing.T) {
+				want := strings.Repeat("x", length-len(prefix))
+				f := &Function{log: logging.NewNopLogger(), fsys: testdataFS, ttl: response.DefaultTTL}
+
+				rsp, err := f.RunFunction(context.Background(), &fnv1.RunFunctionRequest{
+					Input: resource.MustStructObject(&v1beta1.GoTemplate{
+						Source: v1beta1.InlineSource,
+						Inline: &v1beta1.TemplateSourceInline{Template: header + prefix + want + ending},
+					}),
+				})
+				if err != nil {
+					t.Fatalf("f.RunFunction(...): unexpected error: %v", err)
+				}
+
+				got := rsp.GetDesired().GetResources()["cool-cd"].GetResource().GetFields()["data"].GetStringValue()
+				if got != want {
+					t.Errorf("last line of %d bytes: want a value of %d bytes, got %d bytes", length, len(want), len(got))
+				}
+			})
+		}
 	}
 }
