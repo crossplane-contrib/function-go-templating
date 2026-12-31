@@ -450,6 +450,7 @@ The following custom template functions are available in addition to Go's built-
 | [`getComposedResource`](example/functions/getComposedResource)        | Retrieves observed composed resources.                                      |
 | [`getComposedConnectionDetails`](example/functions/getComposedConnectionDetails) | Retrieves connection details of an observed composed resource.       |
 | [`getCompositeResource`](example/functions/getCompositeResource)      | Retrieves the observed composite resource.                                  |
+| [`getCredentialData`](example/functions/getCredentialData)      | Retrieves the data of a function credential.                                      |
 | [`getExtraResources`](example/functions/getExtraResources)            | Retrieves extra resources.                                                  |
 | [`getExtraResourcesFromContext`](example/functions/getExtraResourcesFromContext) | Retrieves extra resources from the environment context.                     |
 | [`setResourceNameAnnotation`](example/inline)                         | Returns the special resource-name annotation with the given name.            |
