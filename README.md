@@ -285,6 +285,24 @@ If a function previously set extra resources under the key in the context,
 the function will merge the new extra resources in, so both can be obtained
 in the next pipeline step.
 
+#### Restricting what templates can read
+
+A template can read any object that Crossplane can read, because the function
+asks Crossplane for it with `ExtraResources`, and because a Composition can
+declare `requirements` and `credentials` in a pipeline step. When the
+Compositions that use this function are not fully trusted, turn these off in the
+function runtime, for example with a `DeploymentRuntimeConfig`:
+
+- `--disable-extra-resources` (or `FUNCTION_GO_TEMPLATING_DISABLE_EXTRA_RESOURCES`)
+  makes the function return a fatal result for an `ExtraResources` object, and
+  keeps the extra and required resources of the request away from templates
+  (`getExtraResources` returns nothing) and from the context.
+- `--disable-credentials` (or `FUNCTION_GO_TEMPLATING_DISABLE_CREDENTIALS`)
+  keeps the credentials of the request away from templates
+  (`getCredentialData` returns nothing).
+
+Both are off by default.
+
 ### Writing to the Context
 
 This function can write to the Composition [Context](https://docs.crossplane.io/latest/concepts/compositions/#function-pipeline-context). Subsequent pipeline steps will be able to access the data.
